@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Рождественский ASCII</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+/* VOICE: тихая сказочная рождественская ночь
+   IDEA: настоящая 3D-ёлка, отрендеренная символами терминала, — собирается и вращается на глазах
+   PICTURE: облако точек с освещением: ярусы хвои, лента и бусы, шары с узорами, леденцы, подарки, снеговик, звезда
+   COLOUR and TYPE: почти чёрный фон, хвойный зелёный, красный, золото; JetBrains Mono для сцены, Press Start 2P для надписи
+   LAYOUT: надпись сверху, ёлка в центре, пожелание снизу, кнопка повтора в углу */
+html,body{margin:0;height:100%;background:#030409;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+.hint{position:fixed;right:12px;bottom:8px;font:13px "JetBrains Mono",ui-monospace,monospace;color:#56648a;pointer-events:none;opacity:0;animation:fi 1s 9s forwards}
+.ctl{position:fixed;left:8px;bottom:6px;display:flex;gap:8px;flex-wrap:wrap}
+.ctl button{min-width:44px;min-height:44px;padding:0 14px;border:0;border-radius:22px;background:rgba(40,50,80,.4);color:#c9d6f5;font:600 14px "JetBrains Mono",ui-monospace,monospace;cursor:pointer}
+.ctl button:hover{background:rgba(40,50,80,.65)}.ctl button:focus-visible{outline:2px solid #ffd23f;outline-offset:2px}
+#re{opacity:0;animation:fi 1s 9s forwards}
+#mu{background:rgba(200,40,50,.55);color:#fff;animation:pu 1.6s ease-in-out 3}
+#mu[aria-pressed=true]{background:rgba(255,190,60,.25);color:#ffe08a;animation:none}
+@keyframes pu{50%{box-shadow:0 0 0 6px rgba(255,80,80,.25)}}
+@keyframes fi{to{opacity:1}}
+@media(max-width:700px){.hint{display:none}}
+@media(prefers-reduced-motion:reduce){.hint,#re,#mu{animation:none;opacity:1}}
+</style></head><body>
+<canvas id="c" role="img" aria-label="Вращающаяся 3D-ёлка из цветных символов с шарами, лентой, звездой, подарками и снеговиком, надпись «С Рождеством!» пиксельным шрифтом"></canvas>
+<div class="ctl"><button id="mu" type="button" aria-pressed="false">♪ музыка</button><button id="re" type="button" aria-label="Проиграть появление заново">↻ заново</button></div>
+<pre id="err" hidden style="position:fixed;left:8px;right:8px;top:8px;margin:0;padding:10px;background:#300;color:#fcc;font:12px monospace;white-space:pre-wrap;z-index:9;border-radius:8px"></pre>
+<div class="hint">тяни — вращать · клик — искры и подарок · M — музыка</div>
+<script>{
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let errShown=false;function showErr(e){if(errShown)return;errShown=true;const d=document.getElementById('err');d.hidden=false;d.textContent='Ошибка: '+((e&&(e.message||e))||'неизвестно')+(e&&e.stack?' | '+String(e.stack).split(String.fromCharCode(10)).slice(0,3).join(' | '):'')}
+addEventListener('error',ev=>showErr(ev.error||ev.message));addEventListener('unhandledrejection',ev=>showErr(ev.reason));
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const FONT='"JetBrains Mono",ui-monospace,Consolas,monospace',PIX='"Press Start 2P",'+FONT;
+const RAMP='.:-=+*#%&@',CHS=' '+RAMP+'*.·*✦─';
+const PAL=['#ff3b4e','#ffd23f','#3fa9ff','#ff5ec8','#4dffb8','#ff9a2e'];
+let W,H,fs,cw,chh,cols,rows,ox,oy,K=1;
+let Z,CR,CG,CB,CH,GL;
+let P,NN,CO,GR,IX,PR,MT,N=0,orn=[],gifts=[];
+let flakes=[],sparks=[],bgStars=[],shoot=null,fallTpl=[],falling=[],nextFall=0;
+let T=0,T0=0,I=0,thOff=0,phi=0.3,burst=false,t1=16,t2=8,topPad=0,botPad=0;
+const cam={},SM={};
+const rnd=Math.random,TAU=Math.PI*2;
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const prog=(a,b)=>clamp((I-a)/(b-a),0,1);
+const eo=p=>1-(1-p)**3;
+const eback=p=>p<=0?0:1+2.70158*(p-1)**3+1.70158*(p-1)**2;
+const eb=p=>{const n=7.5625,d=2.75;if(p<1/d)return n*p*p;if(p<2/d){p-=1.5/d;return n*p*p+0.75}if(p<2.5/d){p-=2.25/d;return n*p*p+0.9375}p-=2.625/d;return n*p*p+0.984375};
+const sph=()=>{let x,y,z,l;do{x=rnd()*2-1;y=rnd()*2-1;z=rnd()*2-1;l=Math.hypot(x,y,z)}while(l>1||l<0.01);return[x/l,y/l,z/l]};
+const hexRGB=h=>[parseInt(h.slice(1,3),16)/255,parseInt(h.slice(3,5),16)/255,parseInt(h.slice(5,7),16)/255];
+
+/* ---------- геометрия: облако точек ---------- */
+const TIERS=7,TB=0.3,TT=2.35;
+const envR=y=>0.86*(TT-y)/(TT-TB)+0.04;
+const tier=k=>{const yb=TB+k*0.27;return{yb,yt:Math.min(TT,yb+0.6),R:envR(yb)}};
+function foliageR(y){let m=0;for(let k=0;k<TIERS;k++){const t=tier(k);if(y<t.yb||y>t.yt)continue;m=Math.max(m,t.R*(1-(y-t.yb)/(t.yt-t.yb)))}return m}
+
+function build(){
+  const A={x:[],n:[],c:[],g:[],i:[],p:[],m:[]};
+  const add=(x,y,z,nx,ny,nz,r,g,b,grp,idx,prm,mat)=>{const l=Math.hypot(nx,ny,nz)||1;
+    A.x.push(x,y,z);A.n.push(nx/l,ny/l,nz/l);A.c.push(r,g,b);A.g.push(grp);A.i.push(idx);A.p.push(prm);A.m.push(mat)};
+  const jit=s=>(rnd()-0.5)*s;
+  // хвоя: ярусы-конусы, тень под верхним ярусом
+  for(let k=0;k<TIERS;k++){const{yb,yt,R}=tier(k),n=Math.round(4300*K*(R/0.7+0.25)),slope=R/(yt-yb);
+    for(let i=0;i<n;i++){const u=1-Math.sqrt(rnd()),y=yb+u*(yt-yb),a=rnd()*TAU;
+      const q=0.5+0.5*Math.sin(a*11+y*17+k)*Math.cos(a*7-y*23),r=R*(1-u)*(0.84+0.22*q)+rnd()**3*0.07;
+      let rA=0;for(let k2=k+1;k2<TIERS;k2++){const t2=tier(k2);if(y>=t2.yb&&y<=t2.yt)rA=Math.max(rA,t2.R*(1-(y-t2.yb)/(t2.yt-t2.yb)))}
+      const occ=rA>0?clamp(1-(r-rA)/0.2,0,1):0,ao=1-0.7*occ,tip=(1-u)**6*0.35,l=(0.55+0.45*q)*ao;
+      if(rnd()<0.025&&occ<0.3)add(r*Math.cos(a),y,r*Math.sin(a),Math.cos(a),1.5,Math.sin(a),0.9,0.93,1,0,0,rnd(),0);
+      else add(r*Math.cos(a),y,r*Math.sin(a),Math.cos(a)+jit(0.9),slope*0.8+jit(0.9),Math.sin(a)+jit(0.9),
+        (0.04+0.08*l+tip*0.5+jit(0.03))*ao,(0.12+0.42*l+tip*0.6+jit(0.05))*ao,(0.06+0.09*l+tip*0.2)*ao,0,0,rnd(),0)}}
+  for(let i=0;i<1200*K;i++){const a=rnd()*TAU,v=0.8+0.3*rnd();add(0.12*Math.cos(a),rnd()*0.45,0.12*Math.sin(a),Math.cos(a),0,Math.sin(a),0.36*v,0.22*v,0.12*v,0,0,rnd(),0)}
+  // снежный диск с сугробами
+  for(let i=0;i<8000*K;i++){const rr=1.25*Math.sqrt(rnd()),a=rnd()*TAU,v=0.75+0.22*rnd(),bump=0.025*Math.max(0,Math.sin(a*5)*Math.sin(rr*7));
+    add(rr*Math.cos(a),0.06+bump,rr*Math.sin(a),jit(0.5),1,jit(0.5),v*0.9,v*0.94,v,1,0,rnd(),0)}
+  for(let i=0;i<1300*K;i++){const a=rnd()*TAU,v=0.6+0.2*rnd();add(1.25*Math.cos(a),rnd()*0.06,1.25*Math.sin(a),Math.cos(a),0.2,Math.sin(a),v*0.9,v*0.94,v,1,0,0,0)}
+  // лента-спираль
+  for(let i=0;i<8000*K;i++){const s=rnd(),a=s*TAU*4.3,y=0.42+s*1.82+jit(0.11),r=envR(y)*0.9+0.05,sh=0.85+0.15*Math.sin(s*260);
+    add(r*Math.cos(a),y,r*Math.sin(a),Math.cos(a),0.35,Math.sin(a),0.84*sh,0.08,0.1,2,0,s,1)}
+  // золотые бусы — вторая спираль
+  for(let b=0;b<84;b++){const s=b/84,a=s*TAU*4.3+Math.PI,y=0.5+s*1.75,r=envR(y)*0.9+0.07,c=[r*Math.cos(a),y,r*Math.sin(a)];
+    for(let i=0;i<30*K;i++){const[x,yy,z]=sph();add(c[0]+x*0.028,c[1]+yy*0.028,c[2]+z*0.028,x,yy,z,1,0.8,0.3,7,0,s,2)}}
+  // шары и леденцы: точки в локальной рамке (касательная, вверх, наружу)
+  orn=[];const OC=[[0.86,0.08,0.1],[0.96,0.72,0.16],[0.16,0.36,0.92],[0.95,0.45,0.72],[0.82,0.84,0.92],[1,0.5,0.1],[0.6,0.25,0.85]];
+  const place=(type,count,minD,Rf)=>{for(let t=0,n=0;n<count&&t<4000;t++){const y=0.45+rnd()*1.75;if(rnd()>envR(y))continue;
+    const a=rnd()*TAU,R=Rf(),rr=foliageR(y)*0.9+R*0.45,c=[rr*Math.cos(a),y,rr*Math.sin(a)];
+    if(orn.some(o=>Math.hypot(o.c[0]-c[0],o.c[1]-c[1],o.c[2]-c[2])<minD))continue;
+    orn.push({type,c,R,a,t:[-Math.sin(a),0,Math.cos(a)],r:[Math.cos(a),0,Math.sin(a)],hy:type==='cane'?0.05:R,d:rnd()});n++}};
+  place('ball',40,0.24,()=>0.08+rnd()*0.045);place('cane',9,0.2,()=>0.1);
+  orn.forEach((o,k)=>{
+    if(o.type==='ball'){const col=OC[k%7],pat=k%3,alt=col[0]>0.9&&col[1]>0.6?[0.95,0.95,1]:[1,0.82,0.3],n=Math.round(420*K*(o.R/0.075)**2);
+      for(let i=0;i<n;i++){const[x,y,z]=sph();let c=col;
+        if(pat===0&&Math.abs(y)<0.17)c=alt;else if(pat===1&&((Math.atan2(z,x)/TAU*8+8)%1)<0.22)c=alt;
+        add(x*o.R,y*o.R,z*o.R,x,y,z,c[0],c[1],c[2],4,k,0,2)}
+      for(let i=0;i<14*K;i++){const a=rnd()*TAU;add(Math.cos(a)*0.02,o.R+0.02,Math.sin(a)*0.02,Math.cos(a),0.5,Math.sin(a),0.95,0.78,0.3,4,k,0,1)}}
+    else{const Ls=0.24,La=Math.PI*0.05,Lt=Ls+La,n=Math.round(700*K);
+      for(let i=0;i<n;i++){const sL=rnd()*Lt;let px,py,dx,dy;
+        if(sL<Ls){px=0;py=-Ls+sL;dx=0;dy=1}else{const th=Math.PI-(sL-Ls)/0.05;px=0.05+0.05*Math.cos(th);py=0.05*Math.sin(th);dx=Math.sin(th);dy=-Math.cos(th)}
+        const f=rnd()*TAU,n1x=-dy,n1y=dx,ox_=Math.cos(f)*n1x,oy_=Math.cos(f)*n1y,oz_=Math.sin(f);
+        const red=((sL*14+f/TAU)%1)<0.5;
+        add(px+ox_*0.016,py+oy_*0.016,oz_*0.016,ox_,oy_,oz_,red?0.9:0.97,red?0.1:0.95,red?0.12:0.95,4,k,0,1)}}});
+  // огоньки
+  for(let k=0;k<90;k++){const y=0.4+rnd()*1.85,a=rnd()*TAU,r=foliageR(y)*0.97+0.02,c=[[1,0.85,0.5],[1,0.4,0.4],[0.5,0.8,1],[1,0.9,0.3]][k%4];
+    add(r*Math.cos(a),y,r*Math.sin(a),Math.cos(a),0.3,Math.sin(a),c[0],c[1],c[2],6,k,0,3)}
+  // звезда
+  const so=0.17,si=0.072,rb=ang=>{const s=((ang-Math.PI/2)%(TAU/5)+TAU/5)%(TAU/5)/(TAU/5);return si+(so-si)*Math.abs(s-0.5)*2};
+  for(let i=0;i<2400*K;i++){const ang=rnd()*TAU;
+    if(rnd()<0.75){const rad=rb(ang)*Math.sqrt(rnd()),f=rnd()<0.5?1:-1;add(rad*Math.cos(ang),rad*Math.sin(ang),0.03*f,0,0,f,1,0.8,0.22,5,0,0,4)}
+    else{const rad=rb(ang);add(rad*Math.cos(ang),rad*Math.sin(ang),jit(0.06),Math.cos(ang),Math.sin(ang),0,1,0.75,0.2,5,0,0,4)}}
+  // подарки
+  gifts=[];const GC=[[[0.55,0.3,0.85],[1,0.85,0.3]],[[0.85,0.12,0.14],[0.95,0.95,0.95]],[[0.15,0.6,0.3],[0.95,0.2,0.2]],[[0.2,0.4,0.92],[1,0.8,0.25]],[[0.95,0.5,0.12],[0.2,0.5,0.95]],[[0.1,0.65,0.7],[1,0.85,0.3]],[[0.9,0.35,0.6],[1,1,1]]];
+  for(let k=0;k<7;k++){const a=(k+1.4)/8*TAU+rnd()*0.25,rad=0.72+rnd()*0.25,w=0.24+rnd()*0.14,d=0.24+rnd()*0.14,h=0.2+rnd()*0.18,ro=rnd()*TAU;
+    const gx=rad*Math.cos(a),gz=rad*Math.sin(a),cr=Math.cos(ro),sr=Math.sin(ro),[bc,rc]=GC[k],rw=0.035;gifts.push({st:3.6+k*0.15,ph:rnd()*5});
+    const put=(u,y,v,nu,ny,nv,rib)=>{const c=rib?rc:bc;add(gx+u*cr-v*sr,0.06+y,gz+u*sr+v*cr,nu*cr-nv*sr,ny,nu*sr+nv*cr,c[0],c[1],c[2],3,k,0,1)};
+    const dens=11000*K;
+    for(let i=0;i<w*d*dens;i++){const u=(rnd()-0.5)*w,v=(rnd()-0.5)*d;put(u,h,v,0,1,0,Math.abs(u)<rw||Math.abs(v)<rw)}
+    for(let i=0;i<d*h*dens;i++){const v=(rnd()-0.5)*d,y=rnd()*h;put(w/2,y,v,1,0,0,Math.abs(v)<rw);put(-w/2,y,v,-1,0,0,Math.abs(v)<rw)}
+    for(let i=0;i<w*h*dens;i++){const u=(rnd()-0.5)*w,y=rnd()*h;put(u,y,d/2,0,0,1,Math.abs(u)<rw);put(u,y,-d/2,0,0,-1,Math.abs(u)<rw)}
+    for(const s of[-1,1])for(let i=0;i<140*K;i++){const[x,y,z]=sph();put(s*0.045+x*0.04,h+0.03+y*0.04,z*0.04,x,y,z,true)}}
+  // шаблоны падающих подарков (кувыркаются, поэтому все 6 граней)
+  fallTpl=[];
+  for(let t=0;t<6;t++){const w=0.21+rnd()*0.1,d=0.21+rnd()*0.1,h=0.18+rnd()*0.12,[bc,rc]=GC[(t+2)%7],rw=0.028,pa=[],na=[],ca=[],dens=9000*K;
+    const put=(u,y,v,nu,ny,nv,rib)=>{const c=rib?rc:bc;pa.push(u,y-h/2,v);na.push(nu,ny,nv);ca.push(c[0],c[1],c[2])};
+    for(let i=0;i<w*d*dens;i++){const u=(rnd()-0.5)*w,v=(rnd()-0.5)*d,rib=Math.abs(u)<rw||Math.abs(v)<rw;put(u,h,v,0,1,0,rib);put(u,0,v,0,-1,0,rib)}
+    for(let i=0;i<d*h*dens;i++){const v=(rnd()-0.5)*d,y=rnd()*h;put(w/2,y,v,1,0,0,Math.abs(v)<rw);put(-w/2,y,v,-1,0,0,Math.abs(v)<rw)}
+    for(let i=0;i<w*h*dens;i++){const u=(rnd()-0.5)*w,y=rnd()*h;put(u,y,d/2,0,0,1,Math.abs(u)<rw);put(u,y,-d/2,0,0,-1,Math.abs(u)<rw)}
+    for(const sg of[-1,1])for(let i=0;i<90*K;i++){const[x,y,z]=sph();put(sg*0.035+x*0.032,h+0.025+y*0.032,z*0.032,x,y,z,true)}
+    fallTpl.push({p:new Float32Array(pa),n:new Float32Array(na),c:new Float32Array(ca),h})}
+  // снеговик: точки в рамке (t — вбок, u — вверх, o — наружу)
+  const sa=0.2;Object.assign(SM,{B:[1.0*Math.cos(sa),0.06,1.0*Math.sin(sa)],T:[-Math.sin(sa),0,Math.cos(sa)],O:[Math.cos(sa),0,Math.sin(sa)]});
+  const snowC=[0.92,0.94,1],coal=[0.07,0.07,0.09];
+  const ball=(t,u,o,R,c,idx,n,mat=0)=>{for(let i=0;i<n;i++){const[x,y,z]=sph();add(t+x*R,u+y*R,o+z*R,x,y,z,c[0],c[1],c[2],9,idx,0,mat)}};
+  ball(0,0.17,0,0.17,snowC,0,1500*K);ball(0,0.42,0,0.125,snowC,1,900*K);
+  for(const u of[0.36,0.42,0.48])ball(0,u,0.118,0.016,coal,1,20*K);
+  ball(0,0.61,0,0.09,snowC,2,600*K);
+  for(const t of[-0.034,0.034])ball(t,0.635,0.078,0.013,coal,2,14*K);
+  for(let i=0;i<120*K;i++){const s=rnd(),f=rnd()*TAU,rr=0.02*(1-s);add(Math.cos(f)*rr,0.615+Math.sin(f)*rr,0.08+s*0.1,Math.cos(f),Math.sin(f),0.3,1,0.5,0.1,9,2,0,1)}
+  for(let i=0;i<500*K;i++){const f=rnd()*TAU,g=rnd()*TAU,R=0.085+0.024*Math.cos(g),red=((f*6/TAU)%1)<0.7;
+    add(Math.cos(f)*R,0.53+0.024*Math.sin(g),Math.sin(f)*R,Math.cos(f)*Math.cos(g),Math.sin(g),Math.sin(f)*Math.cos(g),red?0.85:0.95,red?0.12:0.95,red?0.15:0.95,9,2,0,0)}
+  for(let i=0;i<260*K;i++){const f=rnd()*TAU,r=0.105*Math.sqrt(rnd());add(Math.cos(f)*r,0.685,Math.sin(f)*r,0,1,0,0.1,0.1,0.13,9,2,0,1)}
+  for(let i=0;i<420*K;i++){const f=rnd()*TAU,y=0.685+rnd()*0.11,band=y<0.715;add(Math.cos(f)*0.065,y,Math.sin(f)*0.065,Math.cos(f),0,Math.sin(f),band?0.8:0.1,band?0.1:0.1,band?0.15:0.13,9,2,0,1)}
+  for(let i=0;i<120*K;i++){const f=rnd()*TAU,r=0.065*Math.sqrt(rnd());add(Math.cos(f)*r,0.795,Math.sin(f)*r,0,1,0,0.12,0.12,0.15,9,2,0,1)}
+  const arm=(idx,sgn,ang)=>{const dx=Math.cos(ang)*sgn,dy=Math.sin(ang);
+    for(let i=0;i<140*K;i++){const s=rnd()*0.22;add(sgn*0.11+dx*s+jit(0.012),0.46+dy*s+jit(0.012),jit(0.012),0,0,1,0.4,0.25,0.12,9,idx,0,0)}
+    for(const fa of[0.6,-0.5])for(let i=0;i<25*K;i++){const s=rnd()*0.05,ex=sgn*0.11+dx*0.2,ey=0.46+dy*0.2;
+      add(ex+Math.cos(ang+fa)*sgn*s,ey+Math.sin(ang+fa)*s,0,0,0,1,0.4,0.25,0.12,9,idx,0,0)}};
+  arm(3,1,0.55);arm(4,-1,0.35);
+  P=new Float32Array(A.x);NN=new Float32Array(A.n);CO=new Float32Array(A.c);GR=new Uint8Array(A.g);IX=new Uint16Array(A.i);PR=new Float32Array(A.p);MT=new Uint8Array(A.m);N=GR.length;
+}
+
+/* ---------- кадр ---------- */
+const LX=-0.5,LY=0.65,LZ=-0.57,LL=Math.hypot(LX,LY,LZ),Lx=LX/LL,Ly=LY/LL,Lz=LZ/LL;
+const HL=Math.hypot(Lx,Ly,Lz-1),Hx=Lx/HL,Hy=Ly/HL,Hz=(Lz-1)/HL;
+const STR=new Array(32768);
+const colStr=k=>STR[k]||(STR[k]=`rgb(${(k>>10)*8.23|0},${((k>>5)&31)*8.23|0},${(k&31)*8.23|0})`);
+const GLOW=new Map(),q4=v=>v<=0?0:v>=1?15:(v*15+0.5)|0;
+function glowSprite(r,g,b){const key=(q4(r)<<8)|(q4(g)<<4)|q4(b);let s=GLOW.get(key);if(s)return s;
+  s=document.createElement('canvas');s.width=s.height=32;const x=s.getContext('2d'),gr=x.createRadialGradient(16,16,0,16,16,16),col=`${(key>>8)*17},${((key>>4)&15)*17},${(key&15)*17}`;
+  gr.addColorStop(0,`rgba(${col},0.5)`);gr.addColorStop(0.4,`rgba(${col},0.18)`);gr.addColorStop(1,`rgba(${col},0)`);x.fillStyle=gr;x.fillRect(0,0,32,32);GLOW.set(key,s);return s}
+const q5=v=>v<=0?0:v>=1?31:(v*31+0.5)|0;
+function project(x,y,z){const c=cam,xr=x*c.ct-z*c.st,zr=x*c.st+z*c.ct,yy=y-1.2,yv=yy*c.cp+zr*c.sp,zv=-yy*c.sp+zr*c.cp,dep=zv+c.D;
+  return[c.scx+xr*c.f/dep/cw,c.scy-yv*c.f/dep/chh,dep]}
+function splat(x,y,z,r,g,b,ch,glow){const[sx0,sy0,dep]=project(x,y,z);if(dep<0.5)return;const sx=Math.round(sx0),sy=Math.round(sy0);
+  if(sx<0||sy<0||sx>=cols||sy>=rows)return;const c=sy*cols+sx;if(dep>=Z[c])return;Z[c]=dep;CR[c]=r;CG[c]=g;CB[c]=b;CH[c]=ch;GL[c]=glow?1:0}
+function rasterPoint(x,y,z,nx,ny,nz,r,g,b,gloss){const c0=cam,xr=x*c0.ct-z*c0.st,zr=x*c0.st+z*c0.ct,yy=y-1.2,yv=yy*c0.cp+zr*c0.sp,dep=-yy*c0.sp+zr*c0.cp+c0.D;
+  if(dep<0.5)return;const nxr=nx*c0.ct-nz*c0.st,nzr=nx*c0.st+nz*c0.ct,nyv=ny*c0.cp+nzr*c0.sp,nzv=-ny*c0.sp+nzr*c0.cp;if(nzv>0.3)return;
+  const sx=Math.round(c0.scx+xr*c0.f/dep/cw),sy=Math.round(c0.scy-yv*c0.f/dep/chh);if(sx<0||sy<0||sx>=cols||sy>=rows)return;
+  const c=sy*cols+sx;if(dep>=Z[c])return;Z[c]=dep;
+  const lam=Math.max(0,nxr*Lx+nyv*Ly+nzv*Lz),hd=Math.max(0,nxr*Hx+nyv*Hy+nzv*Hz),k=(0.26+0.9*lam)*clamp(1.2-(dep-c0.D)*0.22,0.55,1.15),spec=hd**12*gloss;
+  CR[c]=r*k+spec;CG[c]=g*k+spec;CB[c]=b*k+spec;CH[c]=1+Math.min(9,((0.26+0.9*lam)*0.85+spec)*10|0);GL[c]=0}
+function drawFalling(){
+  for(const fg of falling){const tp=fg.t,s=fg.s,cx=Math.cos(fg.ax),sx=Math.sin(fg.ax),cy=Math.cos(fg.ay),sy=Math.sin(fg.ay),cz=Math.cos(fg.az),sz=Math.sin(fg.az),P2=tp.p,N2=tp.n,C2=tp.c;
+    const rot=(lx,ly,lz,o)=>{const x1=lx*cz-ly*sz,y1=lx*sz+ly*cz,y2=y1*cx-lz*sx,z2=y1*sx+lz*cx;o[0]=x1*cy+z2*sy;o[1]=y2;o[2]=-x1*sy+z2*cy};
+    const a=[0,0,0],nv=[0,0,0];
+    for(let i=0;i<P2.length;i+=3){rot(P2[i],P2[i+1],P2[i+2],a);rot(N2[i],N2[i+1],N2[i+2],nv);
+      rasterPoint(fg.x+a[0]*s,fg.y+a[1]*s,fg.z+a[2]*s,nv[0],nv[1],nv[2],C2[i],C2[i+1],C2[i+2],0.35)}}}
+function dropGift(x,z,y){falling.push({t:fallTpl[rnd()*fallTpl.length|0],x,z,y:y===undefined?3.6:y,vy:0,ax:rnd()*TAU,ay:rnd()*TAU,az:rnd()*TAU,
+  wx:(rnd()-0.5)*5,wy:(rnd()-0.5)*3,wz:(rnd()-0.5)*5,ph:rnd()*TAU,b:0,landed:false,lt:0,s:1})}
+function cell2d(x,y,r,g,b,ch,glow,over){x=Math.round(x);y=Math.round(y);if(x<0||y<0||x>=cols||y>=rows)return;const c=y*cols+x;
+  if(CH[c]&&!over)return;CR[c]=r;CG[c]=g;CB[c]=b;CH[c]=ch;GL[c]=glow?1:0}
+
+function render(){
+  I=T-T0;
+  const theta=(RM?0.6:0.6+T*0.25)+thOff;
+  const g=0.25+0.75*eo(prog(0.3,3)),rev=prog(0.3,1.8),ds=eo(prog(2,3)),rp=prog(3,4.4),rp2=prog(3.4,4.8);
+  const beat=beatPulse(),starS=eback(prog(6.2,6.8))*(1+0.07*Math.sin(T*3)+0.1*beat),wob=Math.sin(T*0.8)*0.5,live=prog(8,9);
+  const gOn=gifts.map(o=>I>=o.st),gDY=gifts.map(o=>{let y=(1-eb(prog(o.st,o.st+0.9)))*1.6;const h=(T*0.45+o.ph)%5;if(h<0.45)y+=Math.sin(h/0.45*Math.PI)*0.1*live;return y});
+  const oS=orn.map(o=>{const s=4.4+o.d*1.8;return eback(prog(s,s+0.5))}),oA=orn.map(o=>Math.sin(T*1.6+o.d*20)*0.18*(0.3+0.7*live));
+  const sSt=[5,5.25,5.5,5.8,5.8],sDY=sSt.map(s=>(1-eb(prog(s,s+0.8)))*1.2),wave=Math.sin(T*5)*0.45*prog(7,7.6);
+  const Wp=cols*cw,Hp=rows*chh,D=5.4+(1-eo(prog(0,3.2)))*3+Math.sin(T*0.4)*0.08;
+  Object.assign(cam,{ct:Math.cos(theta),st:Math.sin(theta),cp:Math.cos(phi),sp:Math.sin(phi),D,
+    f:Math.min((Hp-topPad-botPad)*5.4/3.5,Wp*0.92*5.4/3),scx:cols/2,scy:(topPad+(Hp-topPad-botPad)*0.46)/chh});
+  const{ct,st,cp,sp,f,scx,scy}=cam;
+  Z.fill(1e9);CH.fill(0);GL.fill(0);
+  for(let i=0;i<N;i++){
+    const gp=GR[i],m=MT[i],j=i*3;let x=P[j],y=P[j+1],z=P[j+2],nx=NN[j],ny=NN[j+1],nz=NN[j+2],glint=false;
+    if(gp===0){if(PR[i]>rev)continue;x*=g;y*=g;z*=g}
+    else if(gp===1){if(ds<=0)continue;x*=ds;z*=ds;if(PR[i]>0.975&&Math.sin(T*2.3+PR[i]*900)>0.8)glint=true}
+    else if(gp===2){if(PR[i]>rp)continue}
+    else if(gp===7){if(PR[i]>rp2)continue}
+    else if(gp===3){const k=IX[i];if(!gOn[k])continue;y+=gDY[k]}
+    else if(gp===4){const k=IX[i],s=oS[k];if(s<=0)continue;const o=orn[k],ca=Math.cos(oA[k]),sa=Math.sin(oA[k]);
+      const u=x*s,v=(y-o.hy)*s,w=z*s,u2=u*ca-v*sa,v2=u*sa+v*ca+o.hy,nu=nx*ca-ny*sa,nv=nx*sa+ny*ca;
+      x=o.c[0]+o.t[0]*u2+o.r[0]*w;y=o.c[1]+v2;z=o.c[2]+o.t[2]*u2+o.r[2]*w;
+      const wn=nz;nx=o.t[0]*nu+o.r[0]*wn;ny=nv;nz=o.t[2]*nu+o.r[2]*wn}
+    else if(gp===5){if(starS<=0)continue;const a=-theta+wob,ca=Math.cos(a),sa=Math.sin(a);
+      const lx=x*ca-z*sa,lz=x*sa+z*ca,lnx=nx*ca-nz*sa,lnz=nx*sa+nz*ca;x=lx*starS;z=lz*starS;y=y*starS+2.47;nx=lnx;nz=lnz}
+    else if(gp===6){if(I<6.4+IX[i]*0.012)continue}
+    else if(gp===9){const k=IX[i];if(I<sSt[k])continue;let t=x,u=y;
+      if(k===3&&wave){const ca=Math.cos(wave),sa=Math.sin(wave),dt=t-0.11,du=u-0.46;t=0.11+dt*ca-du*sa;u=0.46+dt*sa+du*ca}
+      const B=SM.B,Tt=SM.T,O=SM.O,o_=z,nt=nx,no=nz;
+      x=B[0]+Tt[0]*t+O[0]*o_;y=B[1]+u+sDY[k];z=B[2]+Tt[2]*t+O[2]*o_;nx=Tt[0]*nt+O[0]*no;nz=Tt[2]*nt+O[2]*no}
+    const xr=x*ct-z*st,zr=x*st+z*ct,yy=y-1.2,yv=yy*cp+zr*sp,dep=-yy*sp+zr*cp+D;if(dep<0.5)continue;
+    const nxr=nx*ct-nz*st,nzr=nx*st+nz*ct,nyv=ny*cp+nzr*sp,nzv=-ny*sp+nzr*cp;
+    if(m!==3&&nzv>0.3)continue;
+    const sx=Math.round(scx+xr*f/dep/cw),sy=Math.round(scy-yv*f/dep/chh);
+    if(sx<0||sy<0||sx>=cols||sy>=rows)continue;
+    const c=sy*cols+sx;if(dep>=Z[c])continue;Z[c]=dep;
+    const lam=Math.max(0,nxr*Lx+nyv*Ly+nzv*Lz),hd=Math.max(0,nxr*Hx+nyv*Hy+nzv*Hz);
+    const fog=clamp(1.2-(dep-D)*0.22,0.55,1.15),r=CO[j],gg=CO[j+1],b=CO[j+2];
+    let k=(0.26+0.9*lam)*fog,spec=0,glow=0,ch=0;
+    if(m===1)spec=hd**12*0.35;else if(m===2)spec=hd**28*0.95+hd**6*0.12;
+    if(m===3){const bl=0.5+0.5*Math.sin(T*3.5-y*4+(IX[i]%4)*1.6);k=0.3+1.0*bl+0.7*beat;glow=bl>0.45||beat>0.5;ch=11}
+    else if(m===4){k=0.65+0.55*lam;spec=hd**10*0.5;glow=1}
+    if(glint){CR[c]=1;CG[c]=1;CB[c]=1;CH[c]=15;GL[c]=1;continue}
+    if(!ch)ch=1+Math.min(9,((0.26+0.9*lam)*0.85+spec)*10|0);
+    CR[c]=r*k+spec;CG[c]=gg*k+spec;CB[c]=b*k+spec;CH[c]=ch;GL[c]=glow?1:0}
+  drawFalling();
+  // искры, кружащие вокруг ёлки
+  const oa=prog(7.5,8.5);
+  if(oa>0)for(let i=0;i<34;i++){const ph=i/34,yy=((T*0.1+ph)%1)*2.45,ang=T*0.8+ph*TAU*5,r=envR(yy)+0.24+0.05*Math.sin(T*2+i);
+    const fade=oa*Math.min(1,(2.45-yy)*3,yy*4),gold=i%3!==0;
+    for(let q=0;q<5;q++){const a=ang-q*0.075,b=fade*(1-q/5.5);
+      splat(r*Math.cos(a),yy-q*0.012,r*Math.sin(a),b*(gold?1:0.7),b*(gold?0.85:0.9),b*(gold?0.45:1),[15,14,5,13,12][q],q<2)}}
+  // лучи звезды
+  if(starS>0){const[sx,sy]=project(0,2.47,0),asp=chh/cw;
+    for(let k=0;k<8;k++){const a=T*0.6+k*Math.PI/4,len=(k%2?4:7)*(0.8+0.25*Math.sin(T*3+k)+0.45*beat)*prog(6.3,7),ca=Math.cos(a),sa=Math.sin(a);
+      for(let t=2.2;t<len;t+=0.6){const b=(1-t/len)*0.9;cell2d(sx+ca*t*asp,sy+sa*t,b,b*0.8,b*0.35,t<len*0.5?13:12,0)}}}
+  // небо: звёзды, падающие звёзды, снег
+  const fa=prog(0,1.5);
+  for(const s of bgStars){const b=Math.sin(T*s.s+s.p),v=(0.3+0.35*(b+1))*fa*prog(s.d,s.d+0.5);
+    cell2d(s.x,s.y,v*0.75,v*0.82,v,b>0.85?14:b>0.2?5:12,b>0.95)}
+  if(shoot){for(let q=0;q<12;q++){const v=(1-q/12)*(1-shoot.l);cell2d(shoot.x-shoot.vx*q*0.8,shoot.y-shoot.vy*q*0.8,v,v*0.95,v*0.85,q?(q<4?16:12):15,q===0)}}
+  for(const fl of flakes){const v=(0.35+fl.z*0.6)*fa;cell2d(fl.x,fl.y,v*0.9,v*0.93,v,fl.z<0.5?12:fl.z<0.85?13:14,0,fl.z>=0.85)}
+  for(const p of sparks)cell2d(p.x,p.y,p.c[0],p.c[1],p.c[2],15,1,true);
+  if(starS>0&&!burst){burst=true;const[sx,sy]=project(0,2.47,0);
+    for(let i=0;i<80;i++){const a=rnd()*TAU,v=0.2+rnd()*0.9;sparks.push({x:sx,y:sy,vx:Math.cos(a)*v*1.4,vy:Math.sin(a)*v*0.6-0.1,l:rnd()*0.2,c:i%3?[1,0.85,0.35]:hexRGB(PAL[i%6])})}}
+  // отрисовка
+  ctx.globalAlpha=1;ctx.shadowBlur=0;ctx.fillStyle='#030409';ctx.fillRect(0,0,W,H);
+  const[gx,gy]=project(0,1.1,0),gr=Math.max(W,H)*0.45,rg=ctx.createRadialGradient(ox+gx*cw,oy+gy*chh,0,ox+gx*cw,oy+gy*chh,gr);
+  rg.addColorStop(0,`rgba(255,170,70,${0.09*prog(6.2,7.5)+0.03*prog(0.3,2)})`);rg.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=rg;ctx.fillRect(0,0,W,H);
+  ctx.textBaseline='top';ctx.font=`500 ${fs}px ${FONT}`;
+  const Bk=new Map(),glw=[];
+  for(let c=0;c<CH.length;c++){if(!CH[c])continue;const key=(q5(CR[c])<<10)|(q5(CG[c])<<5)|q5(CB[c]);
+    let l=Bk.get(key);if(!l)Bk.set(key,l=[]);l.push(c);if(GL[c])glw.push(c)}
+  ctx.globalCompositeOperation='lighter';const gs=fs*2.8;
+  for(const c of glw)ctx.drawImage(glowSprite(CR[c],CG[c],CB[c]),ox+(c%cols+0.5)*cw-gs/2,oy+(((c/cols)|0)+0.5)*chh-gs/2,gs,gs);
+  ctx.globalCompositeOperation='source-over';
+  for(const[key,l]of Bk){ctx.fillStyle=colStr(key);for(const c of l)ctx.fillText(CHS[CH[c]],ox+(c%cols)*cw,oy+((c/cols)|0)*chh)}
+  pixelTitle();
+}
+
+/* ---------- пиксельная надпись ---------- */
+function pixelLine(s,ts,y,t0,dropH,face){
+  ctx.font=`${ts}px ${PIX}`;ctx.textBaseline='top';
+  const chars=[...s],ws=chars.map(c=>ctx.measureText(c).width),tw=ws.reduce((a,b)=>a+b,0);
+  let x=Math.round((W-tw)/2);const px=Math.max(1,Math.round(ts/8)),depth=face?3:2;
+  chars.forEach((c,i)=>{const st=t0+i*0.07,a=prog(st,st+0.05);if(a<=0||c===' '){x+=ws[i];return}
+    const bob=Math.round(Math.sin(T*2.4-i*0.55)*px*1.5*prog(st+0.9,st+1.4)/px)*px;
+    const yy=Math.round((y-(1-eb(prog(st,st+0.85)))*dropH+bob)/px)*px;
+    ctx.globalAlpha=a;
+    for(let d=depth;d>=1;d--){ctx.fillStyle=`hsl(350,75%,${7+(depth-d)*7}%)`;ctx.fillText(c,x+d*px,yy+d*px)}
+    const w=0.5+0.5*Math.sin(i*0.6-T*2.2)*prog(st+1,st+1.6),gr=ctx.createLinearGradient(0,yy,0,yy+ts);
+    if(face){gr.addColorStop(0,`hsl(${42+w*10},100%,${70+w*10}%)`);gr.addColorStop(0.55,`hsl(${18+w*20},95%,55%)`);gr.addColorStop(1,`hsl(${352+w*8},85%,45%)`)}
+    else{gr.addColorStop(0,'#eaf2ff');gr.addColorStop(1,'#8fb3ff')}
+    ctx.fillStyle=gr;ctx.fillText(c,x,yy);
+    if(face){const sa=prog(st+0.9,st+1.3);if(sa>0){ctx.save();ctx.globalAlpha=a*sa;ctx.beginPath();ctx.rect(x-px,yy-px*2,ws[i]+px*2,px*3);ctx.clip();
+      ctx.fillStyle='#f5f9ff';ctx.fillText(c,x,yy-px*(1+(1-sa)*3));ctx.restore()}
+      const tw2=Math.sin(T*3+i*2.7);if(tw2>0.93){ctx.globalAlpha=(tw2-0.93)/0.07;ctx.fillStyle='#fff';
+        ctx.fillRect(x+ws[i]*0.7,yy+px,px,px*3);ctx.fillRect(x+ws[i]*0.7-px,yy+px*2,px*3,px)}}
+    x+=ws[i]});
+  ctx.globalAlpha=1;
+}
+function pixelTitle(){
+  if(I<7)return;
+  {const a=prog(7.2,8.5)*0.22,cy=Math.max(14,Math.round(H*0.045))+t1*0.5,g2=ctx.createRadialGradient(W/2,cy,0,W/2,cy,Math.min(W*0.5,t1*9));
+   g2.addColorStop(0,`rgba(255,110,40,${a})`);g2.addColorStop(1,'rgba(255,110,40,0)');ctx.save();ctx.translate(W/2,cy);ctx.scale(1,0.25);ctx.translate(-W/2,-cy);ctx.fillStyle=g2;ctx.fillRect(0,cy-W,W,W*2);ctx.restore()}
+  const s1='С РОЖДЕСТВОМ!',s2='И С НОВЫМ ГОДОМ';
+  pixelLine(s1,t1,Math.max(14,Math.round(H*0.045)),7.2,H*0.3,true);
+  pixelLine(s2,t2,H-t2-Math.max(26,Math.round(H*0.045)),8.6,-H*0.15,false);
+}
+
+function update(dt){
+  for(const f of flakes){f.y+=f.vy*dt;f.x+=(0.05*(0.5+f.z)+Math.sin(T*1.3+f.p)*0.05)*dt;
+    if(f.y>rows+1){f.y=-1;f.x=rnd()*cols}if(f.x>=cols)f.x-=cols}
+  for(const p of sparks){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=0.012*dt;p.vx*=0.98;p.l+=0.018*dt}
+  sparks=sparks.filter(p=>p.l<1);
+  const dts=dt*0.033;
+  if(I>8.5&&T>nextFall&&falling.length<9){nextFall=T+0.8+rnd()*1.3;const a=rnd()*TAU,r=rnd()<0.6?1.0+rnd()*0.14:1.45+rnd()*0.8;dropGift(r*Math.cos(a),r*Math.sin(a))}
+  for(const fg of falling){const fl=0.06+fg.t.h/2,on=Math.hypot(fg.x,fg.z)<1.18;
+    if(!fg.landed){fg.vy=Math.max(fg.vy-2.4*dts,-1.5);fg.y+=fg.vy*dts;fg.x+=Math.sin(T*1.4+fg.ph)*0.12*dts;
+      fg.ax+=fg.wx*dts;fg.ay+=fg.wy*dts;fg.az+=fg.wz*dts;
+      if(on&&fg.y<fl+0.05&&fg.vy<0){
+        if(fg.b<1){fg.b++;fg.vy=-fg.vy*0.38;fg.wx*=0.4;fg.wz*=0.4;fg.y=fl+0.05;
+          const[px,py]=project(fg.x,0.06,fg.z);for(let i=0;i<12;i++){const a=Math.PI+rnd()*Math.PI,v=0.15+rnd()*0.4;sparks.push({x:px,y:py,vx:Math.cos(a)*v*1.6,vy:Math.sin(a)*v*0.5,l:0.3+rnd()*0.2,c:[0.9,0.95,1]})}}
+        else{fg.landed=true;fg.lt=T;fg.y=fl}}}
+    else{const q=Math.PI/2,k=Math.min(1,0.25*dt);fg.ax+=(Math.round(fg.ax/q)*q-fg.ax)*k;fg.az+=(Math.round(fg.az/q)*q-fg.az)*k;
+      const la=T-fg.lt;if(la>3.5)fg.s=1-clamp((la-3.5)/0.7,0,1)}}
+  falling=falling.filter(fg=>fg.s>0&&fg.y>-2.5);
+  if(!shoot&&I>3&&rnd()<0.006*dt)shoot={x:rnd()*cols*0.6,y:rnd()*rows*0.3,vx:1.6+rnd(),vy:0.4+rnd()*0.3,l:0};
+  if(shoot){shoot.x+=shoot.vx*dt;shoot.y+=shoot.vy*dt;shoot.l+=0.03*dt;if(shoot.l>=1||shoot.x>cols+10)shoot=null}
+}
+function resize(){
+  const d=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;
+  cv.width=Math.round(W*d);cv.height=Math.round(H*d);ctx.setTransform(d,0,0,d,0,0);
+  fs=clamp(Math.floor(Math.min(W/200,H/110)),6,11);
+  t1=Math.max(8,Math.min(48,Math.floor(W*0.86/13.5/8)*8,Math.floor(H*0.07/8)*8));t2=Math.max(8,Math.floor(t1*0.5/8)*8);
+  topPad=t1*1.25+Math.max(14,Math.round(H*0.045));botPad=t2*1.6+Math.max(26,Math.round(H*0.045));
+  ctx.font=`500 ${fs}px ${FONT}`;cw=ctx.measureText('M').width;chh=Math.round(fs*1.15);
+  cols=Math.floor(W/cw);rows=Math.floor(H/chh);ox=(W-cols*cw)/2;oy=(H-rows*chh)/2;
+  const n=cols*rows;Z=new Float32Array(n);CR=new Float32Array(n);CG=new Float32Array(n);CB=new Float32Array(n);CH=new Uint8Array(n);GL=new Uint8Array(n);
+  const nk=clamp(n/16000,0.6,1.6);if(!P||Math.abs(nk-K)>0.15){K=nk;build()}
+  flakes=[];for(let i=0;i<n*0.012;i++){const z=rnd();flakes.push({x:rnd()*cols,y:rnd()*rows,z,vy:0.05+z*0.25,p:rnd()*TAU})}
+  bgStars=[];for(let i=0;i<n*0.006;i++)bgStars.push({x:rnd()*cols|0,y:rnd()*rows|0,p:rnd()*TAU,s:0.5+rnd()*2.5,d:rnd()*2});
+  if(RM)render();
+}
+function replay(){T0=T;burst=false;sparks=[];shoot=null;falling=[];nextFall=0;if(RM)render()}
+function sparkAt(px,py){const x=(px-ox)/cw,y=(py-oy)/chh;
+  for(let i=0;i<40;i++){const a=rnd()*TAU,v=0.2+rnd()*0.7;sparks.push({x,y,vx:Math.cos(a)*v*1.3,vy:Math.sin(a)*v*0.5-0.15,l:rnd()*0.3,c:hexRGB(PAL[i%6])})}
+  if(RM){update(1);render()}}
+
+let last=0;
+function frame(now){requestAnimationFrame(frame);if(now-last<33)return;
+  const ms=last?now-last:33,dt=Math.min(3,ms/33);last=now;T+=Math.min(1,ms/1000);try{update(dt);render()}catch(e){showErr(e)}}
+
+let down=null;
+cv.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY,moved:false,th:thOff,ph:phi};try{cv.setPointerCapture(e.pointerId)}catch(_){}});
+cv.addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;
+  if(Math.abs(dx)+Math.abs(dy)>6)down.moved=true;
+  if(down.moved){thOff=down.th+dx*0.008;phi=clamp(down.ph+dy*0.004,0.02,0.85);if(RM)render()}});
+cv.addEventListener('pointerup',e=>{if(down&&!down.moved){sparkAt(e.clientX,e.clientY);if(fallTpl.length&&falling.length<14){const a=rnd()*TAU,r=1.0+rnd()*0.14;dropGift(r*Math.cos(a),r*Math.sin(a))}}down=null});
+cv.addEventListener('pointercancel',()=>{down=null});
+document.getElementById('re').addEventListener('click',replay);
+/* ---------- музыка: «Jingle Bells» (общественное достояние), синтез Web Audio ---------- */
+const BPM=150,SPB=60/BPM;
+const MEL=[[64,1],[64,1],[64,2],[64,1],[64,1],[64,2],[64,1],[67,1],[60,1.5],[62,.5],[64,4],
+  [65,1],[65,1],[65,1.5],[65,.5],[65,1],[64,1],[64,1],[64,.5],[64,.5],[64,1],[62,1],[62,1],[64,1],[62,2],[67,2],
+  [64,1],[64,1],[64,2],[64,1],[64,1],[64,2],[64,1],[67,1],[60,1.5],[62,.5],[64,4],
+  [65,1],[65,1],[65,1.5],[65,.5],[65,1],[64,1],[64,1],[64,.5],[64,.5],[67,1],[67,1],[65,1],[62,1],[60,4]];
+const CHORD=[48,48,48,48,53,48,50,43,48,48,48,48,53,48,43,48];
+const EV=[];{let b=0;for(const[m,d]of MEL){EV.push([b,0,m+12,d]);b+=d}
+  CHORD.forEach((r,bar)=>{const b0=bar*4;EV.push([b0,1,r,2],[b0+2,1,r+7,2],[b0,3,r,4])});
+  for(let h=0;h<128;h++)EV.push([h/2,2,h%2?0.035:(h%4?0.05:0.08),0]);EV.sort((a,b)=>a[0]-b[0])}
+let ac=null,master=null,noise=null,musicOn=false,mStart=0,evI=0,loopN=0,schedTimer=null;
+const mtof=m=>440*2**((m-69)/12);
+function env(g,t,a,v,dec){g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(v,t+a);g.gain.exponentialRampToValueAtTime(0.0001,t+a+dec)}
+function voice(t,type,f,v,a,dec,dest){const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=f;env(g,t,a,v,dec);o.connect(g).connect(dest||master);o.start(t);o.stop(t+a+dec+0.05)}
+function bell(t,m){voice(t,'triangle',mtof(m),0.2,0.004,1.3);voice(t,'sine',mtof(m)*2,0.06,0.003,0.6);voice(t,'sine',mtof(m)*4.01,0.025,0.002,0.25)}
+function bass(t,m,d){voice(t,'triangle',mtof(m),0.22,0.01,Math.max(0.2,d*0.9))}
+function pad(t,r,d){for(const iv of[24,28,31])voice(t,'sine',mtof(r+iv),0.018,0.25,d)}
+function jingle(t,v){const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();s.buffer=noise;f.type='highpass';f.frequency.value=6500;
+  env(g,t,0.003,v,0.09);s.connect(f).connect(g).connect(master);s.start(t);s.stop(t+0.15)}
+function sched(){const now=ac.currentTime;
+  for(;;){const e=EV[evI],t=mStart+(loopN*64+e[0])*SPB;if(t>now+0.2)break;
+    if(t>now-0.03){if(e[1]===0)bell(t,e[2]);else if(e[1]===1)bass(t,e[2],e[3]*SPB);else if(e[1]===2)jingle(t,e[2]);else pad(t,e[2],e[3]*SPB)}
+    if(++evI>=EV.length){evI=0;loopN++}}}
+function beatPulse(){if(!musicOn||!ac)return 0;const b=(ac.currentTime-mStart)/SPB;if(b<0)return 0;const p=b%1;return Math.max(0,1-p*3)**2}
+const mu=document.getElementById('mu');
+let silentEl=null;
+function silentWavURL(){const n=8000,b=new ArrayBuffer(44+n),v=new DataView(b),w=(o,t)=>{for(let k=0;k<t.length;k++)v.setUint8(o+k,t.charCodeAt(k))};
+  w(0,'RIFF');v.setUint32(4,36+n,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,8000,true);v.setUint32(28,8000,true);v.setUint16(32,1,true);v.setUint16(34,8,true);w(36,'data');v.setUint32(40,n,true);
+  for(let k=0;k<n;k++)v.setUint8(44+k,128);return URL.createObjectURL(new Blob([b],{type:'audio/wav'}))}
+function toggleMusic(){
+  try{
+    if(!musicOn){
+      // iOS: звук как у медиаплеера, чтобы беззвучный режим его не глушил
+      try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(_){}
+      try{if(!silentEl){silentEl=new Audio(silentWavURL());silentEl.loop=true;silentEl.setAttribute('playsinline','')}const pp=silentEl.play();if(pp&&pp.catch)pp.catch(()=>{})}catch(_){}
+      if(!ac){const AC=window.AudioContext||window.webkitAudioContext;ac=new AC();master=ac.createGain();master.gain.value=0;
+        const dl=ac.createDelay(),fb=ac.createGain(),lp=ac.createBiquadFilter(),wet=ac.createGain();
+        dl.delayTime.value=SPB*0.75;fb.gain.value=0.3;lp.type='lowpass';lp.frequency.value=2800;wet.gain.value=0.35;
+        master.connect(ac.destination);master.connect(dl);dl.connect(lp);lp.connect(fb).connect(dl);lp.connect(wet).connect(ac.destination);
+        noise=ac.createBuffer(1,Math.floor(ac.sampleRate*0.2),ac.sampleRate);const d=noise.getChannelData(0);for(let k=0;k<d.length;k++)d[k]=Math.random()*2-1}
+      // разблокировка: короткий беззвучный буфер прямо в обработчике нажатия
+      const ub=ac.createBufferSource();ub.buffer=ac.createBuffer(1,1,22050);ub.connect(ac.destination);ub.start(0);
+      const rp=ac.resume();if(rp&&rp.catch)rp.catch(()=>{});
+      musicOn=true;
+      if(!schedTimer){mStart=ac.currentTime+0.15;evI=0;loopN=0;schedTimer=setInterval(sched,25)}
+      master.gain.cancelScheduledValues(ac.currentTime);master.gain.setTargetAtTime(0.3,ac.currentTime,0.05);
+      setTimeout(()=>{if(musicOn&&ac.state!=='running'){const r2=ac.resume();if(r2&&r2.catch)r2.catch(()=>{});
+        setTimeout(()=>{if(musicOn&&ac.state!=='running'){mu.textContent='звук заблокирован — нажми ещё раз';musicOn=false;mu.setAttribute('aria-pressed','false')}},600)}},600);
+    }else{musicOn=false;master.gain.cancelScheduledValues(ac.currentTime);master.gain.setTargetAtTime(0,ac.currentTime,0.06);
+      try{silentEl&&silentEl.pause()}catch(_){}
+      setTimeout(()=>{if(!musicOn&&schedTimer){clearInterval(schedTimer);schedTimer=null}},400)}
+    mu.setAttribute('aria-pressed',musicOn);mu.textContent=musicOn?'♪ выключить':'♪ музыка';
+  }catch(err){mu.textContent='звук недоступен: '+(err&&err.message||err)}
+}
+// iOS может приостановить звук (звонок, сворачивание) — возобновляем при возврате
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&musicOn&&ac&&ac.state!=='running'){const r=ac.resume();if(r&&r.catch)r.catch(()=>{})}});
+mu.addEventListener('click',toggleMusic);
+addEventListener('keydown',e=>{if(e.key==='m'||e.key==='ь')toggleMusic()});
+addEventListener('keydown',e=>{if(e.key==='r'||e.key==='к')replay()});
+let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(resize,150)});
+
+if(RM)T0=-100;
+Promise.race([Promise.all([document.fonts.load(`500 12px "JetBrains Mono"`),document.fonts.load(`16px "Press Start 2P"`,'С РОЖДЕСТВОМ')]),new Promise(r=>setTimeout(r,2000))]).catch(()=>{}).then(()=>{
+  try{resize()}catch(e){showErr(e)}if(!RM)requestAnimationFrame(frame)});
+}</script>
+</body></html>
